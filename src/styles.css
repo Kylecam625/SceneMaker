@@ -268,10 +268,15 @@ small {
 .row-actions button,
 .generate-button,
 .file-button,
-.icon-button {
+.icon-button,
+.secondary-action {
   gap: 8px;
   justify-content: center;
   padding: 10px 12px;
+}
+
+.secondary-action {
+  flex: 0 0 auto;
 }
 
 .message-list {

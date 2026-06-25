@@ -217,7 +217,13 @@ function App() {
       <Header config={config} theme={theme} onToggleTheme={toggleTheme} />
       <main className="studio">
         <div className="main-grid">
-          <ChatPanel messages={chat.messages} busy={chat.busy} onSend={chat.sendMessage} onApplyDraft={applyDraft} />
+          <ChatPanel
+            messages={chat.messages}
+            busy={chat.busy}
+            onSend={chat.sendMessage}
+            onReset={chat.resetChat}
+            onApplyDraft={applyDraft}
+          />
           <aside className="side-stack">
             <PromptEditor
               prompt={settings.prompt}

@@ -1,4 +1,4 @@
-import { Bot, Loader2, Send, Sparkles } from "lucide-react";
+import { Bot, Loader2, RotateCcw, Send, Sparkles } from "lucide-react";
 import { useState, type FormEvent } from "react";
 import type { CoachMessage, SeedAudioDirectorOutput } from "../types";
 import { MessageBubble } from "./MessageBubble";
@@ -9,11 +9,13 @@ export function ChatPanel({
   messages,
   busy,
   onSend,
+  onReset,
   onApplyDraft,
 }: {
   messages: CoachMessage[];
   busy: boolean;
   onSend: (message: string) => void;
+  onReset: () => void;
   onApplyDraft: (output: SeedAudioDirectorOutput) => void;
 }) {
   const [input, setInput] = useState("");
@@ -36,6 +38,18 @@ export function ChatPanel({
             <p>Talk through the scene, then ask for the final Seed Audio prompt.</p>
           </div>
         </div>
+        <button
+          type="button"
+          className="secondary-action"
+          disabled={busy || (messages.length <= 1 && !input.trim())}
+          onClick={() => {
+            setInput("");
+            onReset();
+          }}
+        >
+          <RotateCcw size={16} />
+          Reset
+        </button>
       </div>
 
       <div className="quick-actions">

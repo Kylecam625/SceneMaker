@@ -2,6 +2,7 @@ import { useState } from "react";
 import type { ChatResponse, CoachMessage, SeedAudioDirectorOutput, SeedAudioSettings } from "../types";
 import { postJson } from "../lib/api";
 import { createId } from "../lib/format";
+import { createInitialCoachMessages } from "../lib/chatMessages";
 
 function draftToDirectorOutput(response: ChatResponse): SeedAudioDirectorOutput | undefined {
   if (!response.draft) return undefined;
@@ -15,14 +16,7 @@ function draftToDirectorOutput(response: ChatResponse): SeedAudioDirectorOutput 
 }
 
 export function useChat(settings: SeedAudioSettings) {
-  const [messages, setMessages] = useState<CoachMessage[]>([
-    {
-      id: createId("coach"),
-      role: "assistant",
-      createdAt: new Date().toISOString(),
-      content: "Tell me the scene you want. I can chat through ideas, then make a polished Seed Audio prompt when you ask.",
-    },
-  ]);
+  const [messages, setMessages] = useState<CoachMessage[]>(createInitialCoachMessages);
   const [busy, setBusy] = useState(false);
 
   async function sendMessage(message: string) {
@@ -72,5 +66,9 @@ export function useChat(settings: SeedAudioSettings) {
     }
   }
 
-  return { messages, busy, sendMessage };
+  function resetChat() {
+    setMessages(createInitialCoachMessages());
+  }
+
+  return { messages, busy, sendMessage, resetChat };
 }
