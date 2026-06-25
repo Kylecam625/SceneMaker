@@ -1,0 +1,27 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <meta
+      name="description"
+      content="Seed Audio Studio: a focused UI for ByteDance Seed Audio 1.0 generation and prompt coaching."
+    />
+    <title>Seed Audio Studio</title>
+  </head>
+  <body>
+    <script>
+      (() => {
+        try {
+          const storedTheme = localStorage.getItem("seed-audio-studio.theme");
+          document.documentElement.dataset.theme =
+            storedTheme === "light" || storedTheme === "dark" ? storedTheme : "dark";
+        } catch {
+          document.documentElement.dataset.theme = "dark";
+        }
+      })();
+    </script>
+    <div id="root"></div>
+    <script type="module" src="/src/main.tsx"></script>
+  </body>
+</html>

@@ -1,0 +1,42 @@
+{
+  "name": "seed-audio-studio",
+  "version": "1.0.0",
+  "description": "A polished Seed Audio 1.0 generation studio with an Audio Director and generation history.",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "dev": "tsx server/dev.ts",
+    "build": "tsc -b && vite build",
+    "test": "tsx --test src/*.test.ts server/*.test.ts",
+    "typecheck": "tsc -b",
+    "preview": "NODE_ENV=production tsx server/index.ts"
+  },
+  "keywords": [
+    "fal",
+    "seed-audio",
+    "audio-generation"
+  ],
+  "author": "",
+  "license": "UNLICENSED",
+  "dependencies": {
+    "@fal-ai/client": "^1.10.1",
+    "@vitejs/plugin-react": "^6.0.3",
+    "dotenv": "^17.4.2",
+    "express": "^5.2.1",
+    "lucide-react": "^1.21.0",
+    "multer": "^2.2.0",
+    "openai": "^6.45.0",
+    "react": "^19.2.7",
+    "react-dom": "^19.2.7",
+    "tsx": "^4.22.4",
+    "typescript": "^6.0.3",
+    "vite": "^8.1.0"
+  },
+  "devDependencies": {
+    "@types/express": "^5.0.6",
+    "@types/multer": "^2.1.0",
+    "@types/node": "^26.0.1",
+    "@types/react": "^19.2.17",
+    "@types/react-dom": "^19.2.3"
+  }
+}
