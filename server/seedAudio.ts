@@ -1,5 +1,17 @@
-export type OutputFormat = "wav" | "mp3" | "pcm" | "ogg_opus";
-export type ReferenceMode = "none" | "audio" | "image";
+import {
+  DEFAULT_OUTPUT_FORMAT,
+  DEFAULT_SAMPLE_RATE,
+  ENGLISH_ONLY_DIRECTIVE,
+  MAX_AUDIO_REFERENCES,
+  SEED_AUDIO_PROMPT_MAX_CHARACTERS,
+  SUPPORTED_OUTPUT_FORMAT_SET,
+  SUPPORTED_SAMPLE_RATE_SET,
+  SUPPORTED_SEED_AUDIO_VOICE_SET,
+  type OutputFormat,
+  type ReferenceMode,
+} from "../shared/seedAudioSpec.js";
+
+export type { OutputFormat, ReferenceMode };
 
 export type SeedAudioGenerateBody = {
   prompt?: string;
@@ -26,33 +38,6 @@ export type NormalizedSeedAudioInput = {
   pitch: number;
 };
 
-export const outputFormats = new Set<OutputFormat>(["wav", "mp3", "pcm", "ogg_opus"]);
-export const sampleRates = new Set([8000, 16000, 24000, 32000, 44100, 48000]);
-export const seedAudioVoices = new Set([
-  "vivi_mixed_en_zh_ja_es_id",
-  "mindy_en_es_id_pt_zh",
-  "kian_en_zh",
-  "cedric_en_zh",
-  "sophie_en_zh",
-  "jean_en_zh",
-  "magnus_en_zh",
-  "mabel_en_zh",
-  "nadia_en_zh",
-  "opal_en_zh",
-  "pearl_en_zh",
-  "quentin_en_zh",
-  "corinne_mixed_en_zh",
-  "esther_mixed_en_zh",
-  "lyla_mixed_en_zh",
-  "tracy_es_zh",
-  "sandy_es_mixed_en_zh",
-  "felix_zh",
-  "celeste_zh",
-  "monkey_king_zh",
-]);
-
-const englishOnlyDirective =
-  "English-only output. Use English for all speech, dialogue, narration, lyrics, and vocalizations.";
 const nonEnglishScriptPattern =
   /[\p{Script=Han}\p{Script=Hiragana}\p{Script=Katakana}\p{Script=Hangul}\p{Script=Arabic}\p{Script=Cyrillic}\p{Script=Hebrew}\p{Script=Devanagari}\p{Script=Thai}\p{Script=Greek}]+/gu;
 const audioMarkerPattern = /@Audio([1-9]\d*)/g;
@@ -82,7 +67,7 @@ function normalizeEnglishPromptText(prompt: string) {
 export function withEnglishOnlyDirective(prompt: string) {
   const normalizedPrompt = normalizeEnglishPromptText(prompt);
   if (promptRequestsEnglish(normalizedPrompt)) return normalizedPrompt;
-  return `${englishOnlyDirective}\n\n${normalizedPrompt}`;
+  return `${ENGLISH_ONLY_DIRECTIVE}\n\n${normalizedPrompt}`;
 }
 
 function extractAudioMarkers(prompt: string) {
@@ -90,8 +75,8 @@ function extractAudioMarkers(prompt: string) {
 }
 
 function validateReferenceInputs(referenceMode: ReferenceMode, audioUrls: string[], imageUrl: string, prompt: string) {
-  if (audioUrls.length > 3) {
-    throw new Error("Seed Audio accepts up to 3 audio references.");
+  if (audioUrls.length > MAX_AUDIO_REFERENCES) {
+    throw new Error(`Seed Audio accepts up to ${MAX_AUDIO_REFERENCES} audio references.`);
   }
 
   if (audioUrls.length > 0 && imageUrl) {
@@ -106,7 +91,7 @@ function validateReferenceInputs(referenceMode: ReferenceMode, audioUrls: string
   }
 
   for (const marker of audioMarkers) {
-    if (marker > 3) {
+    if (marker > MAX_AUDIO_REFERENCES) {
       throw new Error("Only @Audio1, @Audio2, and @Audio3 are supported.");
     }
     if (marker > audioUrls.length) {
@@ -116,18 +101,18 @@ function validateReferenceInputs(referenceMode: ReferenceMode, audioUrls: string
 }
 
 function normalizeOutputFormat(value: unknown): OutputFormat {
-  return outputFormats.has(value as OutputFormat) ? (value as OutputFormat) : "mp3";
+  return SUPPORTED_OUTPUT_FORMAT_SET.has(value as OutputFormat) ? (value as OutputFormat) : DEFAULT_OUTPUT_FORMAT;
 }
 
 function normalizeSampleRate(value: unknown) {
   const sampleRate = Number(value);
-  return sampleRates.has(sampleRate) ? sampleRate : 24000;
+  return SUPPORTED_SAMPLE_RATE_SET.has(sampleRate) ? sampleRate : DEFAULT_SAMPLE_RATE;
 }
 
 function normalizeVoice(value: unknown) {
   const voice = String(value || "").trim();
   if (!voice) return "";
-  if (!seedAudioVoices.has(voice)) throw new Error("Unsupported Seed Audio voice preset.");
+  if (!SUPPORTED_SEED_AUDIO_VOICE_SET.has(voice)) throw new Error("Unsupported Seed Audio voice preset.");
   return voice;
 }
 
@@ -138,8 +123,10 @@ export function normalizeSeedAudioInput(body: SeedAudioGenerateBody): Normalized
   }
 
   const prompt = withEnglishOnlyDirective(rawPrompt);
-  if (prompt.length > 2048) {
-    throw new Error("Prompt must be 2048 characters or fewer after the English-only directive is applied.");
+  if (prompt.length > SEED_AUDIO_PROMPT_MAX_CHARACTERS) {
+    throw new Error(
+      `Prompt must be ${SEED_AUDIO_PROMPT_MAX_CHARACTERS} characters or fewer after the English-only directive is applied.`,
+    );
   }
 
   const referenceMode: ReferenceMode =

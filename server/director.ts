@@ -1,9 +1,20 @@
 import type { SeedAudioGenerateBody } from "./seedAudio.js";
-import { outputFormats, sampleRates, seedAudioVoices } from "./seedAudio.js";
+import {
+  DEFAULT_OUTPUT_FORMAT,
+  DEFAULT_SAMPLE_RATE,
+  SEED_AUDIO_DIRECTOR_TARGET_MAX_CHARACTERS,
+  SEED_AUDIO_PROMPT_MAX_CHARACTERS,
+  SUPPORTED_OUTPUT_FORMATS,
+  SUPPORTED_OUTPUT_FORMAT_SET,
+  SUPPORTED_SAMPLE_RATES,
+  SUPPORTED_SAMPLE_RATE_SET,
+  SUPPORTED_SEED_AUDIO_VOICE_SET,
+  type OutputFormat,
+} from "../shared/seedAudioSpec.js";
 
 export type DirectorSettings = {
   voice: string | null;
-  output_format: "wav" | "mp3" | "pcm" | "ogg_opus";
+  output_format: OutputFormat;
   sample_rate: number;
   speed: number;
   volume: number;
@@ -26,7 +37,7 @@ export type DirectorRequestContext = {
 };
 
 export const directorRetryInstruction =
-  "Your seed_prompt is over the application limit. Rewrite only seed_prompt to 1,900 characters or fewer. Preserve the exact required dialogue, central story turn, character identities, and ending. Shorten production descriptions first. Return the complete JSON object again.";
+  `Your seed_prompt is over the application limit. Rewrite only seed_prompt to ${SEED_AUDIO_DIRECTOR_TARGET_MAX_CHARACTERS.toLocaleString()} characters or fewer. Preserve the exact required dialogue, central story turn, character identities, and ending. Shorten production descriptions first. Return the complete JSON object again.`;
 
 export const seedAudioDirectorDeveloperPrompt = `
 # IDENTITY
@@ -261,7 +272,7 @@ export const directorResponseFormat = {
       ready: { type: "boolean" },
       reply: { type: "string", maxLength: 240 },
       title: { type: "string", maxLength: 80 },
-      seed_prompt: { type: "string", maxLength: 2048 },
+      seed_prompt: { type: "string", maxLength: SEED_AUDIO_PROMPT_MAX_CHARACTERS },
       settings: {
         type: "object",
         additionalProperties: false,
@@ -269,8 +280,8 @@ export const directorResponseFormat = {
           voice: {
             anyOf: [{ type: "string" }, { type: "null" }],
           },
-          output_format: { type: "string", enum: ["wav", "mp3", "pcm", "ogg_opus"] },
-          sample_rate: { type: "number", enum: [8000, 16000, 24000, 32000, 44100, 48000] },
+          output_format: { type: "string", enum: SUPPORTED_OUTPUT_FORMATS },
+          sample_rate: { type: "number", enum: SUPPORTED_SAMPLE_RATES },
           speed: { type: "number", minimum: 0.5, maximum: 2 },
           volume: { type: "number", minimum: 0.5, maximum: 2 },
           pitch: { type: "number", minimum: -12, maximum: 12 },
@@ -288,10 +299,16 @@ function supportedNumber(value: unknown, fallback: number, min: number, max: num
 }
 
 function normalizeDirectorSettings(settings: Partial<DirectorSettings> | undefined): DirectorSettings {
-  const voice = typeof settings?.voice === "string" && seedAudioVoices.has(settings.voice) ? settings.voice : null;
+  const voice =
+    typeof settings?.voice === "string" && SUPPORTED_SEED_AUDIO_VOICE_SET.has(settings.voice) ? settings.voice : null;
   const requestedOutputFormat = settings?.output_format;
-  const outputFormat = requestedOutputFormat && outputFormats.has(requestedOutputFormat) ? requestedOutputFormat : "mp3";
-  const sampleRate = sampleRates.has(Number(settings?.sample_rate)) ? Number(settings?.sample_rate) : 24000;
+  const outputFormat =
+    requestedOutputFormat && SUPPORTED_OUTPUT_FORMAT_SET.has(requestedOutputFormat)
+      ? requestedOutputFormat
+      : DEFAULT_OUTPUT_FORMAT;
+  const sampleRate = SUPPORTED_SAMPLE_RATE_SET.has(Number(settings?.sample_rate))
+    ? Number(settings?.sample_rate)
+    : DEFAULT_SAMPLE_RATE;
 
   return {
     voice,
@@ -339,20 +356,21 @@ export function parseDirectorOutput(outputText: string): SeedAudioDirectorOutput
 }
 
 export function shouldRetryDirectorOutput(output: SeedAudioDirectorOutput) {
-  return output.ready && output.seed_prompt.length > 2000;
+  return output.ready && output.seed_prompt.length > SEED_AUDIO_DIRECTOR_TARGET_MAX_CHARACTERS + 100;
 }
 
 function selectedVoice(settings?: SeedAudioGenerateBody) {
-  return settings?.voice && seedAudioVoices.has(settings.voice) ? settings.voice : null;
+  return settings?.voice && SUPPORTED_SEED_AUDIO_VOICE_SET.has(settings.voice) ? settings.voice : null;
 }
 
 function outputFormat(settings?: SeedAudioGenerateBody) {
-  return outputFormats.has(settings?.outputFormat || "mp3") ? settings?.outputFormat : "mp3";
+  const requested = settings?.outputFormat;
+  return requested && SUPPORTED_OUTPUT_FORMAT_SET.has(requested) ? requested : DEFAULT_OUTPUT_FORMAT;
 }
 
 function sampleRate(settings?: SeedAudioGenerateBody) {
   const rate = Number(settings?.sampleRate);
-  return sampleRates.has(rate) ? rate : 24000;
+  return SUPPORTED_SAMPLE_RATE_SET.has(rate) ? rate : DEFAULT_SAMPLE_RATE;
 }
 
 export function buildDirectorUserContent({

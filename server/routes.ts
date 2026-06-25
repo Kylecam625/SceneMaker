@@ -5,15 +5,19 @@ import path from "node:path";
 import { File } from "node:buffer";
 import OpenAI from "openai";
 import { SEED_AUDIO_MODEL_ID, seedAudioResearch } from "./research.js";
-import {
-  buildDirectorUserContent,
-  directorResponseFormat,
-  directorRetryInstruction,
-  parseDirectorOutput,
-  seedAudioDirectorDeveloperPrompt,
-  shouldRetryDirectorOutput,
-} from "./director.js";
 import { normalizeSeedAudioInput, type SeedAudioGenerateBody } from "./seedAudio.js";
+import {
+  deleteGeneration,
+  ensureDataDirs,
+  getGenerationAudioPath,
+  listGenerations,
+  readGeneration,
+  saveGenerationAudioFromUrl,
+  saveReferenceFile,
+} from "./storage.js";
+import type { OutputFormat, ReferenceMode, SampleRate } from "../shared/seedAudioSpec.js";
+import { validateSeedAudioDraft } from "./seedAudioValidation.js";
+import { createChatResponse, type ChatRequest, type ChatResponse } from "./chat.js";
 
 type PromptCoachBody = {
   message?: string;
@@ -69,6 +73,15 @@ function providerStatus() {
   };
 }
 
+async function localDataDirReady() {
+  try {
+    await ensureDataDirs();
+    return true;
+  } catch {
+    return false;
+  }
+}
+
 function sendError(res: Response, status: number, message: string, details?: unknown) {
   res.status(status).json({ error: message, details });
 }
@@ -92,64 +105,118 @@ function validateReferenceUpload(file: Express.Multer.File, kind: "audio" | "ima
   }
 }
 
-async function createDirectorOutput(openai: OpenAI, body: PromptCoachBody) {
-  const serviceTier = openAiServiceTier();
-  const compactHistory = (body.history || [])
-    .slice(-8)
-    .map((entry) => `${entry.role === "user" ? "User" : "Director"}: ${entry.content}`)
-    .join("\n\n");
-  const userContent = buildDirectorUserContent({
-    message: String(body.message || "").trim(),
-    currentPrompt: body.currentPrompt || "",
-    settings: body.settings || {},
-    conversation: compactHistory,
-  });
-  const input = [
-    { role: "developer" as const, content: seedAudioDirectorDeveloperPrompt },
-    { role: "user" as const, content: userContent },
-  ];
-  const createParams = {
-    model: openAiModel(),
-    ...(serviceTier
-      ? { service_tier: serviceTier as "auto" | "default" | "flex" | "scale" | "priority" }
-      : {}),
-    text: {
-      format: directorResponseFormat,
-      verbosity: "low" as const,
-    },
+function routeParam(value: string | string[] | undefined) {
+  return Array.isArray(value) ? value[0] : value || "";
+}
+
+function titleFromPrompt(prompt: string) {
+  const firstLine = prompt.split(/\r?\n/).find((line) => line.trim()) || "Seed Audio generation";
+  return firstLine
+    .replace(/^(create|generate|make|write)\s+/i, "")
+    .replace(/\s+/g, " ")
+    .trim()
+    .slice(0, 80);
+}
+
+function generationSettingsFromRequest(body: SeedAudioGenerateBody, input: ReturnType<typeof normalizeSeedAudioInput>) {
+  const referenceMode: ReferenceMode =
+    body.referenceMode === "audio" || body.referenceMode === "image" || body.referenceMode === "none"
+      ? body.referenceMode
+      : "none";
+
+  return {
+    prompt: String(body.prompt || "").trim(),
+    voice: String(body.voice || "").trim(),
+    referenceMode,
+    audioUrls: (body.audioUrls || []).map((url) => String(url || "")),
+    imageUrl: String(body.imageUrl || ""),
+    outputFormat: input.output_format as OutputFormat,
+    sampleRate: input.sample_rate as SampleRate,
+    speed: input.speed,
+    volume: input.volume,
+    pitch: input.pitch,
   };
+}
 
-  const response = await openai.responses.create({
-    ...createParams,
-    input,
-  });
-  let output = parseDirectorOutput(response.output_text);
+function defaultDirectorSettings(settings?: SeedAudioGenerateBody) {
+  return {
+    voice: settings?.voice ? String(settings.voice) : null,
+    output_format: settings?.outputFormat || "mp3",
+    sample_rate: Number(settings?.sampleRate) || 24000,
+    speed: Number(settings?.speed) || 1,
+    volume: Number(settings?.volume) || 1,
+    pitch: Number(settings?.pitch) || 0,
+  };
+}
 
-  if (shouldRetryDirectorOutput(output)) {
-    const retryResponse = await openai.responses.create({
-      ...createParams,
-      input: [
-        ...input,
-        { role: "assistant" as const, content: response.output_text },
-        { role: "user" as const, content: directorRetryInstruction },
-      ],
-    });
-    output = parseDirectorOutput(retryResponse.output_text);
-  }
-
-  if (shouldRetryDirectorOutput(output)) {
-    throw new Error("Director seed_prompt exceeded 2,000 characters after retry.");
-  }
-
-  return output;
+function chatToDirectorOutput(chat: ChatResponse, settings?: SeedAudioGenerateBody) {
+  return {
+    ready: Boolean(chat.draft),
+    reply: chat.reply,
+    title: chat.draft?.title || "",
+    seed_prompt: chat.draft?.seed_prompt || "",
+    settings: chat.draft?.settings || defaultDirectorSettings(settings),
+  };
 }
 
 export function attachApiRoutes(app: Express) {
-  app.get("/api/config", (_req: Request, res: Response) => {
+  app.get("/api/config", async (_req: Request, res: Response) => {
     res.json({
       ...providerStatus(),
+      dataDirReady: await localDataDirReady(),
       research: seedAudioResearch,
     });
+  });
+
+  app.get("/media/generations/:id/:fileName", async (req: Request, res: Response) => {
+    const id = routeParam(req.params.id);
+    const fileName = routeParam(req.params.fileName);
+    const generation = await readGeneration(id);
+    if (!generation || fileName !== generation.audio.fileName) {
+      return sendError(res, 404, "Generation audio was not found.");
+    }
+
+    const audioPath = await getGenerationAudioPath(generation.id);
+    if (!audioPath) {
+      return sendError(res, 404, "Generation audio was not found.");
+    }
+
+    res.type(generation.audio.contentType);
+    res.sendFile(audioPath);
+  });
+
+  app.get("/api/generations", async (_req: Request, res: Response) => {
+    res.json({ generations: await listGenerations() });
+  });
+
+  app.get("/api/generations/:id", async (req: Request, res: Response) => {
+    const generation = await readGeneration(routeParam(req.params.id));
+    if (!generation) {
+      return sendError(res, 404, "Generation was not found.");
+    }
+    res.json({ generation });
+  });
+
+  app.post("/api/validate-draft", (req: Request, res: Response) => {
+    const seedPrompt = String(req.body?.seed_prompt ?? req.body?.seedPrompt ?? "");
+    res.json(validateSeedAudioDraft(seedPrompt, req.body?.settings || {}));
+  });
+
+  app.get("/api/generations/:id/download", async (req: Request, res: Response) => {
+    const generation = await readGeneration(routeParam(req.params.id));
+    const audioPath = generation ? await getGenerationAudioPath(generation.id) : null;
+    if (!generation || !audioPath) {
+      return sendError(res, 404, "Generation audio was not found.");
+    }
+    res.download(audioPath, generation.audio.fileName);
+  });
+
+  app.delete("/api/generations/:id", async (req: Request, res: Response) => {
+    const deleted = await deleteGeneration(routeParam(req.params.id));
+    if (!deleted) {
+      return sendError(res, 404, "Generation was not found.");
+    }
+    res.json({ ok: true });
   });
 
   app.post("/api/upload-reference", (req: Request, res: Response) => {
@@ -186,6 +253,13 @@ export function attachApiRoutes(app: Express) {
           type: req.file.mimetype || "application/octet-stream",
         });
         const url = await fal.storage.upload(uploadFile, { lifecycle: { expiresIn: "30d" } });
+        const localReference = await saveReferenceFile({
+          kind,
+          originalName: req.file.originalname || `${kind}-reference`,
+          contentType: req.file.mimetype || "application/octet-stream",
+          buffer: req.file.buffer,
+          remoteUrl: url,
+        });
 
         res.json({
           url,
@@ -193,6 +267,7 @@ export function attachApiRoutes(app: Express) {
           fileName: req.file.originalname,
           fileSize: req.file.size,
           contentType: req.file.mimetype,
+          localReference,
         });
       } catch (error) {
         return sendError(
@@ -233,10 +308,26 @@ export function attachApiRoutes(app: Express) {
           }
         },
       });
+      const audio = result.data.audio;
+      const remoteAudioUrl = audio?.url;
+      if (!remoteAudioUrl) {
+        throw new Error("Seed Audio did not return an audio URL.");
+      }
+
+      const generation = await saveGenerationAudioFromUrl(remoteAudioUrl, {
+        title: titleFromPrompt(input.prompt),
+        prompt: input.prompt,
+        settings: generationSettingsFromRequest(req.body, input),
+        request: input,
+        requestId: result.requestId,
+        logs: queueLogs,
+        audioMetadata: audio,
+      });
 
       res.json({
+        generation,
         requestId: result.requestId,
-        audio: result.data.audio,
+        audio: generation.audio,
         input,
         logs: queueLogs,
       });
@@ -249,13 +340,13 @@ export function attachApiRoutes(app: Express) {
     }
   });
 
-  async function handleDirectorRequest(req: Request, res: Response) {
+  async function handleChatRequest(req: Request, res: Response, legacyDirector = false) {
     const apiKey = process.env.OPENAI_API_KEY;
     if (!apiKey) {
       return sendError(res, 503, "OPENAI_API_KEY is not configured on the server.");
     }
 
-    const body = req.body as PromptCoachBody;
+    const body = req.body as ChatRequest & PromptCoachBody;
     const message = String(body.message || "").trim();
     if (!message) {
       return sendError(res, 400, "Message is required.");
@@ -263,16 +354,25 @@ export function attachApiRoutes(app: Express) {
 
     const openai = new OpenAI({ apiKey });
     try {
-      res.json(await createDirectorOutput(openai, { ...body, message }));
+      const chat = await createChatResponse(
+        openai,
+        { ...body, message, currentPrompt: body.currentPrompt || body.settings?.prompt },
+        {
+          model: openAiModel(),
+          serviceTier: openAiServiceTier() as "auto" | "default" | "flex" | "scale" | "priority" | undefined,
+        },
+      );
+      res.json(legacyDirector ? chatToDirectorOutput(chat, body.settings) : chat);
     } catch (error) {
       return sendError(
         res,
         502,
-        error instanceof Error ? error.message : "Seed Audio Director request failed.",
+        error instanceof Error ? error.message : "SceneMaker chat request failed.",
       );
     }
   }
 
-  app.post("/api/director", handleDirectorRequest);
-  app.post("/api/prompt-coach", handleDirectorRequest);
+  app.post("/api/chat", (req: Request, res: Response) => void handleChatRequest(req, res));
+  app.post("/api/director", (req: Request, res: Response) => void handleChatRequest(req, res, true));
+  app.post("/api/prompt-coach", (req: Request, res: Response) => void handleChatRequest(req, res, true));
 }

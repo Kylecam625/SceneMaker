@@ -7,7 +7,7 @@
   "scripts": {
     "dev": "tsx server/dev.ts",
     "build": "tsc -b && vite build",
-    "test": "tsx --test src/*.test.ts server/*.test.ts",
+    "test": "tsx --test src/*.test.ts src/**/*.test.ts server/*.test.ts shared/*.test.ts",
     "typecheck": "tsc -b",
     "preview": "NODE_ENV=production tsx server/index.ts"
   },
