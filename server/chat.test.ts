@@ -1,7 +1,9 @@
 import assert from "node:assert/strict";
 import { describe, it } from "node:test";
 
-import { buildChatMessages, normalizeChatResponse } from "./chat.js";
+import type OpenAI from "openai";
+
+import { buildChatMessages, createChatResponse, normalizeChatResponse } from "./chat.js";
 
 const baseSettings = {
   prompt: "Create an English rain scene.",
@@ -97,6 +99,91 @@ describe("chat response normalization", () => {
     assert.equal(response.mode, "clarify");
     assert.equal(response.draft, null);
     assert.match(response.reply, /audio reference mode/i);
+  });
+});
+
+describe("chat response creation", () => {
+  it("continues validation tool rounds until the model returns final JSON", async () => {
+    const toolSettings = {
+      voice: null,
+      output_format: "mp3",
+      sample_rate: 24000,
+      speed: 1,
+      volume: 1,
+      pitch: 0,
+    };
+    const finalPrompt = "Create a concise English rain scene with a friendly robot voice.";
+    const calls: unknown[] = [];
+    const openai = {
+      responses: {
+        create: async (params: unknown) => {
+          calls.push(params);
+          if (calls.length === 1) {
+            return {
+              output_text: "",
+              output: [
+                {
+                  type: "function_call",
+                  name: "validate_seed_audio_draft",
+                  call_id: "call_first",
+                  arguments: JSON.stringify({
+                    seed_prompt: "Too long. ".repeat(260),
+                    settings: toolSettings,
+                  }),
+                },
+              ],
+            };
+          }
+
+          if (calls.length === 2) {
+            return {
+              output_text: "",
+              output: [
+                {
+                  type: "function_call",
+                  name: "validate_seed_audio_draft",
+                  call_id: "call_second",
+                  arguments: JSON.stringify({
+                    seed_prompt: finalPrompt,
+                    settings: toolSettings,
+                  }),
+                },
+              ],
+            };
+          }
+
+          return {
+            output_text: JSON.stringify({
+              reply: "Here is a ready prompt.",
+              mode: "draft",
+              draft: {
+                title: "Robot Rain Scene",
+                seed_prompt: finalPrompt,
+                settings: toolSettings,
+                validation: {
+                  ok: true,
+                  character_count: finalPrompt.length,
+                  max_characters: 2048,
+                  warnings: [],
+                  errors: [],
+                },
+              },
+            }),
+            output: [],
+          };
+        },
+      },
+    } as unknown as OpenAI;
+
+    const response = await createChatResponse(
+      openai,
+      { message: "Make a robot rain scene.", settings: baseSettings, history: [] },
+      { model: "gpt-test" },
+    );
+
+    assert.equal(calls.length, 3);
+    assert.equal(response.mode, "draft");
+    assert.equal(response.draft?.seed_prompt, finalPrompt);
   });
 });
 

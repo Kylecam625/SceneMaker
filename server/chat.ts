@@ -52,6 +52,7 @@ type CreateChatOptions = {
 };
 
 const modes = new Set(["chat", "clarify", "draft", "revision"]);
+const maxChatToolRounds = 4;
 
 export const chatDeveloperPrompt = `
 You are SceneMaker's Seed Audio chat assistant.
@@ -296,7 +297,7 @@ function functionCalls(response: unknown) {
 }
 
 export async function createChatResponse(openai: OpenAI, request: ChatRequest, options: CreateChatOptions): Promise<ChatResponse> {
-  const input = buildChatMessages(request);
+  const input: unknown[] = buildChatMessages(request);
   const createParams = {
     model: options.model,
     ...(options.serviceTier ? { service_tier: options.serviceTier } : {}),
@@ -308,13 +309,13 @@ export async function createChatResponse(openai: OpenAI, request: ChatRequest, o
     },
   };
 
-  const response = await openai.responses.create({
-    ...createParams,
-    input,
-  } as never);
-  const calls = functionCalls(response);
+  let response = await openai.responses.create({ ...createParams, input } as never);
+  for (let round = 0; round < maxChatToolRounds; round += 1) {
+    const calls = functionCalls(response);
+    if (!calls.length) {
+      return normalizeChatResponse(response.output_text, request.settings || {});
+    }
 
-  if (calls.length) {
     const toolOutputs = calls.map((call) => {
       const args = parseToolArguments(call.arguments);
       const validation = validateSeedAudioDraft(
@@ -327,12 +328,12 @@ export async function createChatResponse(openai: OpenAI, request: ChatRequest, o
         output: JSON.stringify(validation),
       };
     });
-    const finalResponse = await openai.responses.create({
+    input.push(...((response as { output?: unknown[] }).output || []), ...toolOutputs);
+    response = await openai.responses.create({
       ...createParams,
-      input: [...input, ...((response as { output?: unknown[] }).output || []), ...toolOutputs],
+      input,
     } as never);
-    return normalizeChatResponse(finalResponse.output_text, request.settings || {});
   }
 
-  return normalizeChatResponse(response.output_text, request.settings || {});
+  throw new Error("Chat response could not finish validation. Try shortening the request and send it again.");
 }

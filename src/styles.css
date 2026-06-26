@@ -266,6 +266,7 @@ small {
 .prompt-actions button,
 .draft-actions button,
 .row-actions button,
+.row-actions a,
 .generate-button,
 .file-button,
 .icon-button,
@@ -636,6 +637,14 @@ small {
 .row-actions {
   display: grid;
   grid-template-columns: 1fr;
+}
+
+.row-actions a {
+  min-height: 44px;
+  border: 1px solid var(--line);
+  border-radius: 8px;
+  background: var(--surface-2);
+  text-decoration: none;
 }
 
 .empty-history {
