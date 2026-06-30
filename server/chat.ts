@@ -21,6 +21,7 @@ export type ChatRequest = {
   currentDraft?: SeedAudioDraft | null;
   currentPrompt?: string;
   settings?: SeedAudioGenerateBody;
+  imageReferenceSummary?: string;
   history?: ChatHistoryEntry[];
 };
 
@@ -53,6 +54,10 @@ type CreateChatOptions = {
 
 const modes = new Set(["chat", "clarify", "draft", "revision"]);
 const maxChatToolRounds = 4;
+const imageReferenceSummaryCache = new Map<string, string>();
+
+const fallbackImageReferenceSummary =
+  "An uploaded image reference is attached; use it as the visual anchor for the character voice, attitude, and scene mood.";
 
 export const chatDeveloperPrompt = `
 You are SceneMaker's Seed Audio chat assistant.
@@ -69,6 +74,9 @@ When generating a prompt:
 - Do not speak headings, speaker labels, or bracketed directions.
 - Use @Audio1, @Audio2, and @Audio3 only when uploaded audio references exist.
 - Never use @Image syntax.
+- When an image reference exists, use the image_reference_summary to guide the voice, attitude, and scene mood.
+- For image references, include at most one short natural sentence that the uploaded reference image should guide the scene or vocal identity.
+- Do not include image URLs, media URLs, or hidden app metadata in the Seed Audio prompt.
 - Keep speed, volume, and pitch neutral unless the user asks for a global change.
 - If a prompt is ready, call validate_seed_audio_draft before returning the final draft.
 
@@ -162,6 +170,13 @@ function cleanText(value: unknown, fallback = "") {
   return text || fallback;
 }
 
+function compactText(value: unknown, maxLength: number) {
+  return cleanText(value)
+    .replace(/\s+/g, " ")
+    .slice(0, maxLength)
+    .trim();
+}
+
 function clamp(value: unknown, fallback: number, min: number, max: number) {
   const parsed = Number(value);
   if (!Number.isFinite(parsed)) return fallback;
@@ -196,6 +211,71 @@ function validationSettings(appSettings: SeedAudioGenerateBody | undefined, draf
     imageUrl: appSettings?.imageUrl || "",
     ...draftSettings,
   };
+}
+
+function activeImageReferenceUrl(settings: SeedAudioGenerateBody | undefined) {
+  if (settings?.referenceMode !== "image") return "";
+  return cleanText(settings.imageUrl);
+}
+
+export function clearImageReferenceSummaryCacheForTests() {
+  imageReferenceSummaryCache.clear();
+}
+
+export async function withImageReferenceSummary(
+  openai: OpenAI,
+  request: ChatRequest,
+  options: CreateChatOptions,
+): Promise<ChatRequest> {
+  const imageUrl = activeImageReferenceUrl(request.settings);
+  if (!imageUrl || request.imageReferenceSummary) return request;
+
+  const cached = imageReferenceSummaryCache.get(imageUrl);
+  if (cached) {
+    return { ...request, imageReferenceSummary: cached };
+  }
+
+  try {
+    const response = await openai.responses.create({
+      model: options.model,
+      ...(options.serviceTier ? { service_tier: options.serviceTier } : {}),
+      input: [
+        {
+          role: "developer",
+          content:
+            "You summarize uploaded visual references for an audio prompt builder. Return one concise paragraph, 1-3 sentences, focused on visible character, mood, style, setting, and vocal attitude. Do not identify private people or add URLs.",
+        },
+        {
+          role: "user",
+          content: [
+            {
+              type: "input_text",
+              text: "Summarize this image only as useful guidance for creating an audio scene and voice direction.",
+            },
+            {
+              type: "input_image",
+              image_url: imageUrl,
+              detail: "low",
+            },
+          ],
+        },
+      ],
+      text: {
+        verbosity: "low" as const,
+      },
+      max_output_tokens: 180,
+    } as never);
+
+    const summary = compactText((response as { output_text?: unknown }).output_text, 420);
+    if (summary) {
+      imageReferenceSummaryCache.set(imageUrl, summary);
+      return { ...request, imageReferenceSummary: summary };
+    }
+  } catch {
+    // The chat still works if OpenAI cannot read the image URL.
+  }
+
+  return { ...request, imageReferenceSummary: fallbackImageReferenceSummary };
 }
 
 export function normalizeChatResponse(outputText: string, appSettings: SeedAudioGenerateBody = {}): ChatResponse {
@@ -244,6 +324,7 @@ export function normalizeChatResponse(outputText: string, appSettings: SeedAudio
 export function buildChatMessages(request: ChatRequest) {
   const history = (request.history || []).slice(-10);
   const settings = request.settings || {};
+  const imageReferenceActive = Boolean(activeImageReferenceUrl(settings));
   const currentDraft = request.currentDraft;
   const currentPrompt = currentDraft?.seed_prompt || request.currentPrompt || settings.prompt || "";
   const historyText = history
@@ -259,7 +340,13 @@ export function buildChatMessages(request: ChatRequest) {
         `selected_voice: ${settings.voice || "null"}`,
         `reference_mode: ${settings.referenceMode || "none"}`,
         `audio_reference_count: ${(settings.audioUrls || []).filter(Boolean).length}`,
-        `has_image_reference: ${settings.imageUrl ? "true" : "false"}`,
+        `has_image_reference: ${imageReferenceActive ? "true" : "false"}`,
+        imageReferenceActive
+          ? `image_reference_summary: ${compactText(request.imageReferenceSummary, 500) || fallbackImageReferenceSummary}`
+          : "image_reference_summary: none",
+        imageReferenceActive
+          ? "image_reference_generation: image_url will be sent separately by the app; do not include the URL in the prompt"
+          : "image_reference_generation: none",
         `output_format: ${settings.outputFormat || DEFAULT_OUTPUT_FORMAT}`,
         `sample_rate: ${settings.sampleRate || DEFAULT_SAMPLE_RATE}`,
         currentPrompt ? `current_seed_prompt: ${currentPrompt}` : "current_seed_prompt: none",
@@ -297,7 +384,8 @@ function functionCalls(response: unknown) {
 }
 
 export async function createChatResponse(openai: OpenAI, request: ChatRequest, options: CreateChatOptions): Promise<ChatResponse> {
-  const input: unknown[] = buildChatMessages(request);
+  const enrichedRequest = await withImageReferenceSummary(openai, request, options);
+  const input: unknown[] = buildChatMessages(enrichedRequest);
   const createParams = {
     model: options.model,
     ...(options.serviceTier ? { service_tier: options.serviceTier } : {}),

@@ -1,4 +1,5 @@
 import { useEffect, useState } from "react";
+import { AudioWaveform, Clapperboard } from "lucide-react";
 import {
   DEFAULT_OUTPUT_FORMAT,
   DEFAULT_SAMPLE_RATE,
@@ -14,13 +15,12 @@ import { PromptEditor } from "./components/PromptEditor";
 import { useChat } from "./hooks/useChat";
 import { useGenerationLibrary } from "./hooks/useGenerationLibrary";
 import { useLocalTheme } from "./hooks/useLocalTheme";
+import { applyDirectorOutputToSettings } from "./director";
 import { apiErrorMessage, getJson, postJson } from "./lib/api";
-import { titleFromPrompt } from "./lib/format";
+import { TheaterMode } from "./theater/TheaterMode";
 import type {
   Generation,
-  OutputFormat,
   ReferenceMode,
-  SampleRate,
   SeedAudioDirectorOutput,
   SeedAudioDraftValidation,
   SeedAudioSettings,
@@ -38,6 +38,8 @@ type ValidateDraftResponse = SeedAudioDraftValidation & {
   normalizedPrompt: string;
 };
 
+type AppPage = "generate" | "theater";
+
 const initialSettings: SeedAudioSettings = {
   prompt:
     "Generate a short English-language suspense radio drama in a late-night convenience store. Rain taps on the glass, a tired detective speaks close to the mic in English, and distant thunder rolls under the dialogue.",
@@ -52,19 +54,6 @@ const initialSettings: SeedAudioSettings = {
   pitch: 0,
 };
 
-function settingsFromDraft(output: SeedAudioDirectorOutput, current: SeedAudioSettings): SeedAudioSettings {
-  return {
-    ...current,
-    prompt: output.seed_prompt,
-    voice: output.settings.voice || "",
-    outputFormat: output.settings.output_format as OutputFormat,
-    sampleRate: output.settings.sample_rate as SampleRate,
-    speed: output.settings.speed,
-    volume: output.settings.volume,
-    pitch: output.settings.pitch,
-  };
-}
-
 function App() {
   const { theme, toggleTheme } = useLocalTheme();
   const [settings, setSettings] = useState<SeedAudioSettings>(initialSettings);
@@ -76,6 +65,7 @@ function App() {
   const [uploadError, setUploadError] = useState("");
   const [uploadingRefs, setUploadingRefs] = useState<Record<string, boolean>>({});
   const [advancedOpen, setAdvancedOpen] = useState(false);
+  const [activePage, setActivePage] = useState<AppPage>("generate");
 
   const chat = useChat(settings);
   const library = useGenerationLibrary();
@@ -148,7 +138,7 @@ function App() {
       if (kind === "audio") {
         setAudioUrl(index, data.url);
       } else {
-        patchSettings({ imageUrl: data.url });
+        patchSettings({ referenceMode: "image", imageUrl: data.url, audioUrls: ["", "", ""] });
       }
     } catch (error) {
       setUploadError(apiErrorMessage(error));
@@ -196,7 +186,7 @@ function App() {
   }
 
   function applyDraft(output: SeedAudioDirectorOutput) {
-    setSettings((current) => settingsFromDraft(output, current));
+    setSettings((current) => applyDirectorOutputToSettings(current, output));
     setValidation({
       ok: true,
       character_count: output.seed_prompt.length,
@@ -215,50 +205,80 @@ function App() {
   return (
     <AppShell>
       <Header config={config} theme={theme} onToggleTheme={toggleTheme} />
-      <main className="studio">
-        <div className="main-grid">
-          <ChatPanel
-            messages={chat.messages}
-            busy={chat.busy}
-            onSend={chat.sendMessage}
-            onReset={chat.resetChat}
-            onApplyDraft={applyDraft}
-          />
-          <aside className="side-stack">
-            <PromptEditor
-              prompt={settings.prompt}
-              validation={validation}
-              validationBusy={validationBusy}
-              generateDisabled={!canGenerate}
-              generating={isGenerating}
-              error={generateError}
-              onPromptChange={(prompt) => patchSettings({ prompt })}
-              onValidate={() => void validatePrompt()}
-              onGenerate={() => void generateAudio()}
-            />
-            <AdvancedSettings
-              open={advancedOpen}
-              settings={settings}
-              uploadingRefs={uploadingRefs}
+      <nav className="page-switcher" aria-label="SceneMaker pages">
+        <button
+          className={activePage === "generate" ? "selected" : ""}
+          type="button"
+          onClick={() => setActivePage("generate")}
+        >
+          <AudioWaveform size={16} />
+          Generate
+        </button>
+        <button
+          className={activePage === "theater" ? "selected" : ""}
+          type="button"
+          onClick={() => setActivePage("theater")}
+        >
+          <Clapperboard size={16} />
+          Theater
+        </button>
+      </nav>
+      {activePage === "generate" ? (
+        <main className="studio">
+          <div className="main-grid">
+            <ChatPanel
+              messages={chat.messages}
+              busy={chat.busy}
+              onSend={chat.sendMessage}
+              onReset={chat.resetChat}
+              onApplyDraft={applyDraft}
+              referenceMode={settings.referenceMode}
+              imageUrl={settings.imageUrl}
+              uploadingImage={Boolean(uploadingRefs.image)}
               uploadError={uploadError}
-              onToggle={() => setAdvancedOpen((current) => !current)}
-              onPatchSettings={patchSettings}
-              onReferenceModeChange={selectReferenceMode}
-              onAudioUrlChange={setAudioUrl}
-              onUpload={(file, kind, index) => void uploadReferenceFile(file, kind, index)}
+              onAttachImage={(file) => void uploadReferenceFile(file, "image")}
+              onClearImage={() => patchSettings({ referenceMode: "none", imageUrl: "" })}
             />
-            <LibraryPanel
-              generations={library.filteredGenerations}
-              totalCount={library.generations.length}
-              filter={library.filter}
-              onFilterChange={library.setFilter}
-              onReuse={reuseGeneration}
-              onDelete={(id) => void library.deleteGeneration(id)}
-              onClear={() => void library.clearGenerations()}
-            />
-          </aside>
-        </div>
-      </main>
+            <aside className="side-stack">
+              <PromptEditor
+                prompt={settings.prompt}
+                validation={validation}
+                validationBusy={validationBusy}
+                generateDisabled={!canGenerate}
+                generating={isGenerating}
+                error={generateError}
+                onPromptChange={(prompt) => patchSettings({ prompt })}
+                onValidate={() => void validatePrompt()}
+                onGenerate={() => void generateAudio()}
+              />
+              <AdvancedSettings
+                open={advancedOpen}
+                settings={settings}
+                uploadingRefs={uploadingRefs}
+                uploadError={uploadError}
+                onToggle={() => setAdvancedOpen((current) => !current)}
+                onPatchSettings={patchSettings}
+                onReferenceModeChange={selectReferenceMode}
+                onAudioUrlChange={setAudioUrl}
+                onUpload={(file, kind, index) => void uploadReferenceFile(file, kind, index)}
+              />
+              <LibraryPanel
+                generations={library.filteredGenerations}
+                totalCount={library.generations.length}
+                filter={library.filter}
+                onFilterChange={library.setFilter}
+                onReuse={reuseGeneration}
+                onDelete={(id) => void library.deleteGeneration(id)}
+                onClear={() => void library.clearGenerations()}
+              />
+            </aside>
+          </div>
+        </main>
+      ) : (
+        <main className="studio">
+          <TheaterMode generations={library.generations} openAiConfigured={Boolean(config?.openAiConfigured)} />
+        </main>
+      )}
     </AppShell>
   );
 }

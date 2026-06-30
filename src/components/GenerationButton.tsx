@@ -10,7 +10,7 @@ export function GenerationButton({
   onClick: () => void;
 }) {
   return (
-    <button className="generate-button" type="button" disabled={disabled} onClick={onClick}>
+    <button className="generate-button" type="button" aria-label="Generate audio" disabled={disabled} onClick={onClick}>
       {loading ? <Loader2 size={19} className="spin" /> : <AudioWaveform size={19} />}
       {loading ? "Generating" : "Generate"}
     </button>

@@ -1,4 +1,4 @@
-import { AlertCircle, CheckCircle2, Copy, Loader2 } from "lucide-react";
+import { AlertCircle, CheckCircle2, Copy, Loader2, MoreHorizontal } from "lucide-react";
 import { SEED_AUDIO_PROMPT_MAX_CHARACTERS } from "../../shared/seedAudioSpec";
 import type { SeedAudioDraftValidation } from "../types";
 import { GenerationButton } from "./GenerationButton";
@@ -43,6 +43,7 @@ export function PromptEditor({
       </div>
 
       <textarea
+        aria-label="Seed Prompt text"
         value={prompt}
         maxLength={SEED_AUDIO_PROMPT_MAX_CHARACTERS}
         spellCheck
@@ -63,15 +64,23 @@ export function PromptEditor({
         </div>
       ) : null}
 
-      <div className="prompt-actions">
-        <button type="button" onClick={() => navigator.clipboard.writeText(prompt).catch(() => undefined)} disabled={!prompt.trim()}>
-          <Copy size={16} />
-          Copy
-        </button>
-        <button type="button" onClick={onValidate} disabled={!prompt.trim() || validationBusy}>
-          {validationBusy ? <Loader2 size={16} className="spin" /> : <CheckCircle2 size={16} />}
-          Validate
-        </button>
+      <div className="prompt-actions compact-actions">
+        <details className="action-menu">
+          <summary>
+            <MoreHorizontal size={16} />
+            Tools
+          </summary>
+          <div className="action-menu-panel">
+            <button type="button" onClick={() => navigator.clipboard.writeText(prompt).catch(() => undefined)} disabled={!prompt.trim()}>
+              <Copy size={16} />
+              Copy
+            </button>
+            <button type="button" onClick={onValidate} disabled={!prompt.trim() || validationBusy}>
+              {validationBusy ? <Loader2 size={16} className="spin" /> : <CheckCircle2 size={16} />}
+              Validate
+            </button>
+          </div>
+        </details>
         <GenerationButton disabled={generateDisabled} loading={generating} onClick={onGenerate} />
       </div>
     </section>

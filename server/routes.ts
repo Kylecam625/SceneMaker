@@ -18,6 +18,7 @@ import {
 import type { OutputFormat, ReferenceMode, SampleRate } from "../shared/seedAudioSpec.js";
 import { validateSeedAudioDraft } from "./seedAudioValidation.js";
 import { createChatResponse, type ChatRequest, type ChatResponse } from "./chat.js";
+import { attachTheaterRoutes } from "./theater.js";
 
 type PromptCoachBody = {
   message?: string;
@@ -160,6 +161,8 @@ function chatToDirectorOutput(chat: ChatResponse, settings?: SeedAudioGenerateBo
 }
 
 export function attachApiRoutes(app: Express) {
+  attachTheaterRoutes(app);
+
   app.get("/api/config", async (_req: Request, res: Response) => {
     res.json({
       ...providerStatus(),
