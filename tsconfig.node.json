@@ -12,6 +12,6 @@
     "types": ["node"],
     "noEmit": true
   },
-  "include": ["server", "vite.config.ts"],
-  "exclude": ["server/**/*.test.ts"]
+  "include": ["server", "shared", "vite.config.ts"],
+  "exclude": ["server/**/*.test.ts", "shared/**/*.test.ts"]
 }

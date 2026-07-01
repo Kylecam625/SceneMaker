@@ -58,6 +58,22 @@ describe("applying Director output", () => {
     assert.deepEqual(applyDirectorOutputToSettings(baseSettings, output), baseSettings);
   });
 
+  it("preserves image references when applying a ready Director output", () => {
+    const imageSettings: SeedAudioSettings = {
+      ...baseSettings,
+      referenceMode: "image",
+      audioUrls: ["", "", ""],
+      imageUrl: "https://example.com/reference.png",
+    };
+
+    const next = applyDirectorOutputToSettings(imageSettings, readyOutput);
+
+    assert.equal(next.prompt, readyOutput.seed_prompt);
+    assert.equal(next.referenceMode, "image");
+    assert.equal(next.imageUrl, "https://example.com/reference.png");
+    assert.deepEqual(next.audioUrls, ["", "", ""]);
+  });
+
   it("shows the generated seed prompt for review before applying it", () => {
     assert.equal(directorPromptPreview(readyOutput), readyOutput.seed_prompt);
   });
